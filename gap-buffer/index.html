@@ -139,7 +139,7 @@
 
 <p><b>Several cursors.</b> There is only one gap. With one cursor at the top and one at the bottom, the gap has to cross the whole file on each key.</p>
 <p><b>Work in the background.</b> A spell checker wants to read the text while you type. But each key changes the same array. So the checker needs a lock or a full copy.</p>
-<p><b>Line numbers.</b> The array doesn’t know where line 5 000 starts. The editor needs a separate list of lines and has to update it after each edit.</p>
+<p><b>Line numbers.</b> The array doesn’t know where line 5 000 starts. Some editors keep a separate list of lines and update it after each edit. Microsoft Edit has no list: it counts the line breaks each time, because reading one solid array is fast.</p>
 
 
 <h2 id="versus">Gap buffer vs rope vs piece table</h2>
@@ -153,15 +153,17 @@
 <tr><td><b>Jump far, then type</b></td><td>moves everything in between</td><td>one walk down the tree</td><td>one walk down the tree</td></tr>
 <tr><td><b>Copy for a background thread</b></td><td>the whole text</td><td>one pointer, if nodes are never modified</td><td>only the list of pieces</td></tr>
 <tr><td><b>Extra memory</b></td><td>the gap</td><td>the tree</td><td>grows with the number of edits</td></tr>
-<tr><td><b>Used by</b></td><td>Emacs, Microsoft Edit</td><td>Zed; Winc up to 16 MB</td><td>VS Code; Winc over 16 MB</td></tr>
+<tr><td><b>Used by</b></td><td>Emacs, Microsoft Edit, Notepad++</td><td>Zed, Helix; Winc up to 16 MB</td><td>VS Code; Winc over 16 MB</td></tr>
 </table></div>
+
+<p><b>And Vim?</b> Vim and Neovim have a tree of their own kind. Its leaves are blocks of whole lines. Blocks can move from memory to the swap file, the <code>.swp</code> file next to yours.</p>
 
 <div class="key"><b>So which one?</b>
 <p>One cursor and files of a few megabytes: a gap buffer, and you can write it in an evening. Many cursors, background parsing or several people in one file: a rope or a piece table.</p></div>
 
 <p>How a rope finds a line without counting, and how it lets two threads read the same text without a copy, is a longer story with its own figures: <a href="../fast-editor/index.html">how a fast code editor works inside</a>. And when the file is too big for any array, see <a href="../open-huge-files/index.html">how to open a 10 GB file</a>.</p>
 
-<p class="mute">Sources: the <a href="https://www.gnu.org/software/emacs/manual/html_node/elisp/Buffer-Gap.html">Emacs Lisp manual</a>, the <a href="https://docs.rs/msedit/1.2.1/src/edit/buffer/gap_buffer.rs.html">source code of Microsoft Edit</a>, and the VS Code team on its <a href="https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation">piece tree</a>.</p>
+<p class="mute">Sources: the <a href="https://www.gnu.org/software/emacs/manual/html_node/elisp/Buffer-Gap.html">Emacs Lisp manual</a>, the <a href="https://docs.rs/msedit/1.2.1/src/edit/buffer/gap_buffer.rs.html">source code of Microsoft Edit</a>, of <a href="https://github.com/notepad-plus-plus/notepad-plus-plus/blob/master/scintilla/src/SplitVector.h">Scintilla</a> (the text part of Notepad++), of <a href="https://github.com/vim/vim/blob/master/src/memline.c">Vim</a> and of <a href="https://github.com/helix-editor/helix/blob/master/helix-core/Cargo.toml">Helix</a>, and the VS Code team on its <a href="https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation">piece tree</a>.</p>
 
 </article>
 </main>
