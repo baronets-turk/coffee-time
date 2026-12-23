@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How to open a 10 GB log or text file, and why editors choke</title>
+<meta name="description" content="Open a huge log or text file without running out of memory: the commands that work, measured on 10 GB, the limits of VS Code, Vim and IntelliJ, and how it works inside.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="https://baronets-turk.github.io/coffee-time/open-huge-files/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Coffee time">
+<meta property="og:title" content="How to open a 10 GB file without 10 GB of memory">
+<meta property="og:description" content="One program needs 1.3 MB for it, another gives up. What they do differently, in live figures, and the commands to use.">
+<meta property="og:url" content="https://baronets-turk.github.io/coffee-time/open-huge-files/">
+<meta property="og:image" content="https://baronets-turk.github.io/coffee-time/open-huge-files/cover.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"TechArticle","headline":"How to open a 10 GB file without 10 GB of memory","description":"Commands and editors that open huge log and text files, measured on 10 GB, and how they manage it.","image":"https://baronets-turk.github.io/coffee-time/open-huge-files/cover.png","url":"https://baronets-turk.github.io/coffee-time/open-huge-files/","inLanguage":"en","datePublished":"2026-12-23","dateModified":"2026-12-23","author":{"@type":"Person","name":"baronets-turk","url":"https://github.com/baronets-turk"},"about":["Large files","Log file","Text editor","less"]}
+</script>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="../analytics.js" async></script>
+</head>
+<body>
+
+<button id="menu" type="button" aria-label="Sections">☰</button>
+<nav>
+  <a class="all" href="../index.html">← All articles</a>
+  <a class="brand" href="#top">Opening huge files</a>
+  <ol id="toc"></ol>
+</nav>
+
+<main>
+<article id="top">
+
+<div class="kicker">Huge logs and text files, measured</div>
+<h1>How to open a 10 GB file without 10 GB of memory</h1>
+
+<p>Give a 10 GB log to a code editor, and it will probably refuse, or eat all your memory. Give it to <code>less</code>, a small program that is already on every Mac and nearly every Linux machine, and the first screen is there in a hundredth of a second, with 1.3 MB of memory used. The trick is not speed. It is <b>not reading what nobody has asked to see</b>.</p>
+
+
+<h2 id="commands">The quick answer</h2>
+
+<p>If you only need to look, stay in the terminal. The times are from a log of 10 GB and 125 million lines on an Apple M4 Pro.</p>
+
+<div class="table"><table>
+<caption><code>rg</code> is ripgrep and has to be installed. The <code>grep</code> here is the one that comes with macOS; on Linux it may well be faster.</caption>
+<tr><th>You want to</th><th>Command</th><th>Time</th></tr>
+<tr><td>Look around</td><td><code>less -S big.log</code></td><td>0.01 s</td></tr>
+<tr><td>See the last line</td><td><code>tail -n 1 big.log</code></td><td>0.01 s</td></tr>
+<tr><td>Print line 77,777,777</td><td><code>sed -n '77777777{p;q;}' big.log</code></td><td>6.7 s</td></tr>
+<tr><td>Find a word on that line</td><td><code>rg -m1 -F NEEDLE big.log</code></td><td>1.4 s</td></tr>
+<tr><td>The same without installing anything</td><td><code>grep -F -m1 NEEDLE big.log</code></td><td>35 s</td></tr>
+<tr><td>Cut it into files an editor can open</td><td><code>split -b 1000m big.log part_</code></td><td>as long as copying</td></tr>
+</table></div>
+
+<p>Inside <code>less</code>, press <code>G</code> for the end, <code>g</code> for the start, <code>/</code> to search and <code>q</code> to leave. <code>-S</code> cuts long lines instead of wrapping them.</p>
+
+
+<h2 id="why">Why editors choke on large files</h2>
+
+<p>Most editors read the whole file into memory first, and there it takes more room than on disk. Besides the letters, an editor wants to know where each line starts, what colour each word has, what you changed. Until 2018, VS Code kept every line as a separate object. One user’s file of just 35 MB wouldn’t open: it had 13.7 million lines, and those objects alone took about 600 MB. The team rewrote that part, and since then a file takes about as much memory as its size, but it is still all in memory.</p>
+<p>So there are three ways to treat a big file, and the difference is only in <b>what is read and what is kept</b>.</p>
+
+<figure data-fig="ways">
+  <figcaption><span><b>Three programs, one 10 GB log.</b> Open it, then jump around. The red line is line 77,777,777. The numbers for less and the memory of Winc are measured; the ordinary editor is the sum of what it has to keep.</span></figcaption>
+</figure>
+
+
+<h2 id="less">The lazy way: read one screen</h2>
+
+<p><code>less</code> opens the file, reads a few kilobytes, shows them and waits. It doesn’t know how many lines there are, and doesn’t care. Jumping to the end is just as quick: the disk can start reading at any byte, so it starts near the last one.</p>
+<p>The price shows when you ask for a <b>line</b>. A file doesn’t say where its lines start. Line 77,777,777 begins after 77,777,776 line breaks, and there is no way to find that place except by counting them. That is why the jump took 19 seconds.</p>
+
+
+<h2 id="bookmarks">The clever way: read once, keep bookmarks</h2>
+
+<p>What if the program counted once, at the start, and wrote down some of the places? Not all of them: a note for each of 125 million lines would take gigabytes again. One note every few dozen lines is enough. To find a line, take the last note before it, start reading there and count the few line breaks that are left.</p>
+
+<figure data-fig="bookmarks">
+  <figcaption><span><b>A bookmark at every 4th line.</b> Read the log once, then pick a line. For the text itself the program goes back to the disk each time.</span></figcaption>
+</figure>
+
+<p>Winc, a young editor written in Rust, does this with every file over 16 MB. For my 10 GB log its bookmarks take about 24 MB, and the whole program used about 150 MB. It opened the file in a few seconds, and after that every jump was instant.</p>
+
+
+<h2 id="edit">Can you edit a file that isn’t in memory?</h2>
+
+<p>Yes, and without touching it. The editor keeps a short list of what the text is made of now. At first it has one entry: “the whole file”. Type a word in the middle, and there are three: “the file up to here”, “the word you typed”, “the rest of the file”. Only your word is in memory.</p>
+<p>Saving is the slow part. Bytes can’t be pushed into the middle of a file on disk, so everything is written out again as a new file. For a 10 GB log that means 10 GB of writing for one word, and as much free space while it lasts.</p>
+
+
+<h2 id="limits">What VS Code, Vim, IntelliJ and others do</h2>
+
+<div class="table"><table>
+<caption>VS Code 1.151 and Zed: limits from their code. IntelliJ: its documentation. less, Vim, Zed and Winc: measured on logs of 1 GB, Vim without plugins and swap file.</caption>
+<tr><th></th><th>What happens with a big file</th><th>A 1 GB log in memory</th></tr>
+<tr><td><b>less</b></td><td>any size; only for reading</td><td>1.3 MB</td></tr>
+<tr><td><b>Winc</b></td><td>over 16 MB it stays on disk; code navigation and folding are off</td><td>53 MB</td></tr>
+<tr><td><b>Vim</b></td><td>loads everything, opened in 1.5 s</td><td>1.1 GB</td></tr>
+<tr><td><b>Zed</b></td><td>loads everything; refuses files of 6 GB and more</td><td>3.5 GB</td></tr>
+<tr><td><b>VS Code</b></td><td>loads everything; no colours over 20 MB or 300,000 lines</td><td>not measured</td></tr>
+<tr><td><b>IntelliJ IDEA</b></td><td>20 MB by default, code assistance up to 2.5 MB; both can be raised in <code>idea.properties</code></td><td>not measured</td></tr>
+</table></div>
+
+<p>When an editor turns the colours off, that doesn’t mean it stopped loading the file. It only stopped doing extra work on it.</p>
+
+<div class="key"><b>So what to use</b>
+<p>To look or search: <code>less</code> and <code>rg</code>. To change every line in the same way: <code>sed</code>, which never holds more than a line. To edit by hand: an editor that leaves the file on disk, or <code>split</code> it and open one part.</p></div>
+
+<p>What happens to a file of ordinary size, and how an editor keeps up with your typing, is a longer story: <a href="../fast-editor/index.html">how a fast code editor works inside</a>. A good first step is the <a href="../gap-buffer/index.html">gap buffer</a>, the simplest way to make typing cheap.</p>
+
+<p class="mute">Sources: the VS Code team on <a href="https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation">rewriting its text buffer</a>, the <a href="https://www.jetbrains.com/help/idea/tuning-intellij-idea.html">IntelliJ IDEA documentation</a>, the source code of Zed and Winc. The files were read before the test, so part of them could already be in the system’s memory; from a cold disk it takes longer.</p>
+
+</article>
+</main>
+
+<script src="lib.js"></script>
+<script src="progress.js"></script>
+<script src="figures/ways.js"></script>
+<script src="figures/bookmarks.js"></script>
+</body>
+</html>

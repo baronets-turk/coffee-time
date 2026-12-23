@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What is a gap buffer? Live figure, Go code, gap vs rope</title>
+<meta name="description" content="A gap buffer keeps free space at the cursor, so typing moves nothing. See it work in a live figure, with Go code, its costs, and gap buffer vs rope vs piece table.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="https://baronets-turk.github.io/coffee-time/gap-buffer/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Coffee time">
+<meta property="og:title" content="The empty space that follows your cursor">
+<meta property="og:description" content="What is a gap buffer, and why can typing into the middle of a file cost nothing at all? Live figures and a little Go.">
+<meta property="og:url" content="https://baronets-turk.github.io/coffee-time/gap-buffer/">
+<meta property="og:image" content="https://baronets-turk.github.io/coffee-time/gap-buffer/cover.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"TechArticle","headline":"The empty space that follows your cursor","alternativeHeadline":"What is a gap buffer?","description":"How a gap buffer works, what it costs and how it compares with a rope and a piece table, with live figures and Go code.","image":"https://baronets-turk.github.io/coffee-time/gap-buffer/cover.png","url":"https://baronets-turk.github.io/coffee-time/gap-buffer/","inLanguage":"en","datePublished":"2026-12-23","dateModified":"2026-12-23","author":{"@type":"Person","name":"baronets-turk","url":"https://github.com/baronets-turk"},"about":["Gap buffer","Text editor","Data structure"]}
+</script>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="../analytics.js" async></script>
+</head>
+<body>
+
+<button id="menu" type="button" aria-label="Sections">☰</button>
+<nav>
+  <a class="all" href="../index.html">← All articles</a>
+  <a class="brand" href="#top">What is a gap buffer?</a>
+  <ol id="toc"></ol>
+</nav>
+
+<main>
+<article id="top">
+
+<div class="kicker">What is a gap buffer?</div>
+<h1>The empty space that follows your cursor</h1>
+
+<p>A <b>gap buffer</b> is an array of text with a hole in it, and the hole is always at the cursor. Typing fills the hole, so none of the other letters have to move. Emacs stores text this way, and so does Edit, Microsoft’s new editor for the terminal.</p>
+
+
+<h2 id="problem">An array has no room in the middle</h2>
+
+<p>The simplest way to keep a file in memory is one long array of letters. Adding a letter at the end is easy. But people rarely type at the end. Put a letter in the middle, and every letter after it has to shift one place to the right. In a 100 MB file that can be nearly 100 MB moved <b>for each key you press</b>.</p>
+<p>Now notice how people actually type: many letters in a row, all in one place. So the array doesn’t need free room everywhere. It needs it in one place, where the cursor is.</p>
+
+<figure data-fig="race">
+  <figcaption><span><b>The same keys, two ways to store the text.</b> Red cells are the letters that had to move. Type a few letters, then send the cursor to the start and type again. You can also click a letter.</span></figcaption>
+</figure>
+
+
+<h2 id="how">How a gap buffer works</h2>
+
+<p>The buffer is one array and two numbers: where the gap starts and where it ends. Everything before the gap is the text in front of the cursor, everything after it is the rest.</p>
+<p><b>Type a letter:</b> write it into the first free cell and move the start of the gap by one. <b>Backspace:</b> move the start back by one. The old letter stays in memory, but it now belongs to the gap, so it no longer counts. <b>Move the cursor:</b> carry the letters in between from one side of the gap to the other. <b>Read letter number i:</b> if it lies past the gap, skip the gap.</p>
+<p>And when the gap is full? Take a bigger array and copy everything once. If the array doubles every time, this happens so rarely that it adds almost nothing per key.</p>
+
+
+<h2 id="code">A gap buffer in Go</h2>
+
+<p>That is the whole idea, and the code is hardly longer. It works with bytes; a real editor also has to take care not to put the cursor inside a letter that takes several bytes.</p>
+
+<div class="code">
+<div class="code-file">gap.go</div>
+<div class="code-part"><p>The text is everything except <code>data[start:end]</code>. That part is the gap.</p>
+<pre><i class="k">type</i> <i class="y">Buffer</i> <i class="k">struct</i> {
+    data       []<i class="y">byte</i>
+    start, end <i class="y">int</i>
+}</pre></div>
+<div class="code-part"><p>Moving the cursor. Only the letters between the old place and the new one are copied.</p>
+<pre>
+<i class="k">func</i> (b *<i class="y">Buffer</i>) <i class="f">MoveTo</i>(pos <i class="y">int</i>) {
+    <i class="k">if</i> pos &lt; b.start {
+        n := b.start - pos
+        copy(b.data[b.end-n:b.end], b.data[pos:b.start])
+        b.start, b.end = pos, b.end-n
+    } <i class="k">else</i> {
+        n := pos - b.start
+        copy(b.data[b.start:], b.data[b.end:b.end+n])
+        b.start, b.end = pos, b.end+n
+    }
+}</pre></div>
+<div class="code-part"><p>Typing: one write and one addition, however long the file is.</p>
+<pre>
+<i class="k">func</i> (b *<i class="y">Buffer</i>) <i class="f">Insert</i>(c <i class="y">byte</i>) {
+    <i class="k">if</i> b.start == b.end {
+        b.grow()
+    }
+    b.data[b.start] = c
+    b.start++
+}
+
+<i class="k">func</i> (b *<i class="y">Buffer</i>) <i class="f">Backspace</i>() {
+    <i class="k">if</i> b.start &gt; 0 {
+        b.start--
+    }
+}</pre></div>
+<div class="code-part"><p>Reading letter <code>i</code> of the text: past the gap, add its length.</p>
+<pre>
+<i class="k">func</i> (b *<i class="y">Buffer</i>) <i class="f">At</i>(i <i class="y">int</i>) <i class="y">byte</i> {
+    <i class="k">if</i> i &gt;= b.start {
+        i += b.end - b.start
+    }
+    <i class="k">return</i> b.data[i]
+}</pre></div>
+<div class="code-part"><p>The gap is full: take a bigger array and put the tail at its end.</p>
+<pre>
+<i class="k">func</i> (b *<i class="y">Buffer</i>) <i class="f">grow</i>() {
+    bigger := make([]<i class="y">byte</i>, 2*len(b.data)+16)
+    tail := len(b.data) - b.end
+    copy(bigger, b.data[:b.start])
+    copy(bigger[len(bigger)-tail:], b.data[b.end:])
+    b.data, b.end = bigger, len(bigger)-tail
+}</pre></div>
+</div>
+
+
+<h2 id="cost">What a jump costs</h2>
+
+<p>Nothing is free: the gap buffer moves the work from typing to jumping. Go from the top of the file to the bottom and type there, and the whole file has to pass across the gap. The Emacs manual warns about exactly this: the first edit after a far jump in a large buffer “sometimes involves a noticeable delay”.</p>
+<p>How noticeable? Less than it sounds, because copying memory is one of the fastest things a computer does.</p>
+
+<figure data-fig="cost">
+  <figcaption><span><b>Moving letters against the clock.</b> Each mark on the scale is a hundred times longer than the one before. The figure assumes 10 GB per second, a careful guess for a laptop; an Apple M4 Pro managed 26 when I measured it.</span></figcaption>
+</figure>
+
+<p>In source code, then, a jump costs nothing you could feel. Emacs softens it even more: while you only look around, the gap stays where it was, and it moves when you actually type.</p>
+
+
+<h2 id="limits">Where a gap buffer stops being enough</h2>
+
+<p><b>Several cursors.</b> There is one gap, and it can only be in one place. With cursors at the top and at the bottom, each key drags the gap across the file.</p>
+<p><b>Background work.</b> A spell checker or a parser wants to read the text while you type. But the next key changes the array under its hands, so it needs either a lock or a full copy.</p>
+<p><b>Line numbers.</b> The array doesn’t know where line 5 000 starts. That needs a separate list of lines, kept up to date after each edit.</p>
+
+
+<h2 id="versus">Gap buffer vs rope vs piece table</h2>
+
+<p>The two main rivals solve those problems by cutting the text up. A <b>rope</b> keeps small chunks of it in a tree. A <b>piece table</b> never touches the original text and keeps a list of what comes from where.</p>
+
+<div class="table"><table>
+<caption>A tree makes a step cheap: even in a huge file it is only a few levels deep. The piece table here keeps its pieces in a tree, as VS Code does.</caption>
+<tr><th></th><th>Gap buffer</th><th>Rope</th><th>Piece table</th></tr>
+<tr><td><b>Type at the cursor</b></td><td>one write</td><td>one chunk and the nodes above it</td><td>one write, a small change in the tree</td></tr>
+<tr><td><b>Jump far, then type</b></td><td>moves everything in between</td><td>one walk down the tree</td><td>one walk down the tree</td></tr>
+<tr><td><b>Copy for a background thread</b></td><td>the whole text</td><td>one pointer, if nodes are never modified</td><td>only the list of pieces</td></tr>
+<tr><td><b>Extra memory</b></td><td>the gap</td><td>the tree</td><td>grows with the number of edits</td></tr>
+<tr><td><b>Used by</b></td><td>Emacs, Microsoft Edit</td><td>Zed</td><td>VS Code</td></tr>
+</table></div>
+
+<div class="key"><b>So which one?</b>
+<p>One cursor and files of a few megabytes: a gap buffer, and you can write it in an evening. Many cursors, background parsing or several people in one file: a rope or a piece table.</p></div>
+
+<p>How a rope finds a line without counting, and how it lets two threads read the same text without a copy, is a longer story with its own figures: <a href="../fast-editor/index.html">how a fast code editor works inside</a>. And when the file is too big for any array, see <a href="../open-huge-files/index.html">how to open a 10 GB file</a>.</p>
+
+<p class="mute">Sources: the <a href="https://www.gnu.org/software/emacs/manual/html_node/elisp/Buffer-Gap.html">Emacs Lisp manual</a>, the <a href="https://docs.rs/msedit/1.2.1/src/edit/buffer/gap_buffer.rs.html">source code of Microsoft Edit</a>, and the VS Code team on its <a href="https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation">piece tree</a>.</p>
+
+</article>
+</main>
+
+<script src="lib.js"></script>
+<script src="progress.js"></script>
+<script src="figures/race.js"></script>
+<script src="figures/cost.js"></script>
+</body>
+</html>

@@ -33,6 +33,11 @@ li b{display:block;font:600 20px/1.3 var(--sans);letter-spacing:-.01em}
 li a:hover b{color:var(--accent)}
 li span{display:block;font:17px/1.55 var(--serif);margin-top:4px}
 li small{display:block;font-size:13px;color:var(--mute);margin-top:6px}
+ul{list-style:none;margin:-8px 0 18px;padding:0 0 0 16px;border-left:2px solid var(--line)}
+ul li{display:flex;gap:12px;align-items:baseline;justify-content:space-between;border:0}
+ul li a{padding:5px 0;font-size:15px;line-height:1.4}
+ul li a:hover{color:var(--accent)}
+ul li small{margin:0;white-space:nowrap}
 </style>
 <script src="analytics.js" async></script>
 </head>
@@ -42,7 +47,11 @@ li small{display:block;font-size:13px;color:var(--mute);margin-top:6px}
 <p class="sub">Popular-science articles with live figures: how things really work inside</p>
 
 <ol>
-<li><a href="fast-editor/index.html"><b>Why a fast editor was possible all along</b><span>How code editors work inside: ropes, gap buffers, CRDTs and glyph caches, and how Zed and Winc got fast in opposite ways.</span><small>December 2026 · about 45 min</small></a></li>
+<li><a href="fast-editor/index.html"><b>Why a fast editor was possible all along</b><span>How code editors work inside: ropes, gap buffers, CRDTs and glyph caches, and how Zed and Winc got fast in opposite ways.</span><small>December 2026 · about 45 min</small></a>
+<ul>
+<li><a href="gap-buffer/index.html">What is a gap buffer?</a><small>10 min</small></li>
+<li><a href="open-huge-files/index.html">How to open a 10 GB file without 10 GB of memory</a><small>10 min</small></li>
+</ul></li>
 </ol>
 
 </main>

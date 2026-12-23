@@ -65,6 +65,7 @@
 </figure>
 
 <p>Click far away and the gap has to travel there, costing the distance. Worse, handing a frozen copy of the text to another thread still means copying the whole file, because the next key changes the array in place. Both problems are what the next idea dissolves.</p>
+<p class="mute">On a page of its own: <a href="../gap-buffer/index.html">what is a gap buffer</a>, with the code in Go and what a jump really costs.</p>
 
 
 <h2 id="rope">The rope: a tree that counts</h2>
@@ -135,6 +136,8 @@
 
 <div class="key"><b>The same 1 GB log on this Mac</b>
 <p><b class="c-w">Winc: 53 MB.</b> <b class="c-z">Zed: 3.5 GB.</b> Both read the whole file. The difference is what they keep.</p></div>
+
+<p class="mute">On a page of its own: <a href="../open-huge-files/index.html">how to open a 10 GB file</a>, with commands, timings and the limits of other editors.</p>
 
 
 <h2 id="marks">What the tree doesn’t know</h2>
