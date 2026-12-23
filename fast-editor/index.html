@@ -58,7 +58,7 @@
 
 <h2 id="gap">The gap buffer: a gap at the cursor</h2>
 
-<p>The obvious store is one array of bytes, exactly what you get by reading the file. Type a letter near the top of a 1 GB file and every byte after it shifts one place: about 100 ms per key, twelve frames. The 1980s fix is wonderfully lazy: people type in bursts at one spot, so keep an empty <b>gap</b> right at the cursor. Typing writes into the gap and nothing moves.</p>
+<p>The obvious store is one array of bytes, exactly what you get by reading the file. Type a letter near the top of a 1 GB file and every byte after it shifts one place: about 100 ms per key, twelve frames. The classic fix, known since the 1970s, is wonderfully lazy: people type in bursts at one spot, so keep an empty <b>gap</b> right at the cursor. Typing writes into the gap and nothing moves.</p>
 
 <figure data-fig="gap">
   <figcaption><span><b>The gap buffer.</b> Type a few letters, then jump the cursor somewhere else. Click a letter in the figure to put the cursor there. The hatched cells are the gap.</span></figcaption>
@@ -179,7 +179,7 @@
 
 <h2 id="leaf">From a mark to a leaf</h2>
 
-<p>So does a mark point at a leaf of the text tree? <b>No, neither editor does that</b>, and the reason is the trick from the tree section: an edit never changes a leaf, it makes a new one. A mark holding on to a leaf would soon be looking at yesterday’s text. So a mark stays a number, and the leaf is found again every time it is needed, by walking down from the root.</p>
+<p>So does a mark point at a leaf of the text tree? <b>No, neither editor does that</b>, and the reason is that leaves don’t last: any edit may replace a leaf with a new one or split it in two. A mark holding on to a leaf would soon be looking at yesterday’s text. So a mark stays a number, and the leaf is found again every time it is needed, by walking down from the root.</p>
 <p>The small offset does appear, as the last step of that walk. However big the file, a leaf is tiny: at most 128 bytes in Zed, about a kilobyte in Winc.</p>
 
 <figure data-fig="leaf">
@@ -198,8 +198,8 @@
   <figcaption><span><b>Re-scanning until the state settles.</b> Open a comment on line 4 and see how far the re-scan runs; close it again on line 9. Switch to “each line alone” to see what goes wrong without the state.</span></figcaption>
 </figure>
 
-<p>Type a letter inside a function and the re-scan ends after one line. Open a comment and it runs until the comment closes, which is honest: all that text really did change colour. And Winc only scans the lines on screen. In a 1 GB file about 50 lines get coloured; the rest is not known until you scroll there.</p>
-<p>So colour works in a file of any size, with one honest shortcut. Jump to line 5 000 000 and nobody knows the state there, because the lines above were never scanned. Winc starts a hundred or two lines higher and assumes it is not inside a comment. Usually that is right. If a comment opened further up than that, its text will be coloured as code.</p>
+<p>Type a letter inside a function and the re-scan ends after one line. Open a comment and it runs until the comment closes, which is honest: all that text really did change colour. And Winc never scans further than it needs: down to the last line on screen and about a hundred lines more. The rest of a 1 GB file is not known until you scroll there.</p>
+<p>So colour works in a file of any size, with one honest shortcut. Jump to line 5 000 000 and nobody knows the state there, because the lines above were never scanned. If the jump is short, up to 512 KB of text, Winc simply scans everything in between. If it is longer, Winc starts a hundred or two lines higher and assumes it is not inside a comment. Usually that is right. If a comment opened further up than that, its text will be coloured as code.</p>
 
 
 <h2 id="tree">Tree-sitter: patch the tree, don’t rebuild it</h2>
@@ -215,16 +215,17 @@
 
 <h2 id="glyphs">The glyph cache: draw each letter once</h2>
 
-<p>A font stores letters as curves, and turning curves into pixels is slow. So both editors cache letter bitmaps, and the clever part is how they forget. Keep two maps, this frame and last frame. A hit in either moves the letter into this frame’s map. At the end of a frame, last frame’s map is thrown away whole. No timestamps, no LRU list.</p>
+<p>A font stores letters as curves, and turning curves into pixels is slow. So both editors keep finished letters in a cache: Winc in ordinary memory, Zed in a texture on the GPU. A cache also has to forget, and the trick for that is lovely. Keep two maps, a new one and an old one. A hit in either moves the entry into the new map. From time to time the old map is thrown away whole and the new one takes its place, so whatever nobody asked for is gone. No timestamps, no LRU list.</p>
+<p>Winc does this with letter bitmaps and swaps the maps when the new one is full, at 2 to 4 MB. Zed does it with whole lines of text, already laid out letter by letter, and swaps after every frame.</p>
 
 <figure data-fig="glyphs">
-  <figcaption><span><b>A two-frame glyph cache.</b> The code scrolls one line per frame. Dark letters are copied from the cache; red ones had to be rasterized from curves. Type a line to bring in new letters, or empty the cache to watch it fill.</span></figcaption>
+  <figcaption><span><b>A cache of two maps.</b> Letters, as in Winc, but swapped after every frame, as in Zed, so that you can see it forget. The code scrolls one line per frame. Dark letters are copied from the cache; red ones had to be rasterized from curves. Type a line to bring in new letters, or empty the cache to watch it fill.</span></figcaption>
 </figure>
 
-<p>Code uses a small alphabet, so almost every letter is a hit and the cache sizes itself to the screen: Winc’s stays at 2–4 MB. Winc then skips shaping outright for plain ASCII: in a monospace font a letter goes at column × cell width, and real shaping runs only for scripts like Arabic or for ligatures.</p>
+<p>Code uses a small alphabet, so almost every letter is a hit. Winc also skips shaping outright for plain ASCII: in a monospace font a letter goes at column × cell width, and real shaping runs only for scripts like Arabic or for ligatures.</p>
 
 
-<h2 id="paint">Text rendering: the CPU beats the GPU</h2>
+<h2 id="paint">Text rendering: when the CPU beats the GPU</h2>
 
 <p>Here the two editors part ways completely. Zed turns a frame into a list of shapes, sorts it into batches, copies it to the GPU and issues draw calls. Winc has the CPU write pixels straight into the buffer the screen will show, on up to 4 cores in strips.</p>
 
@@ -233,24 +234,25 @@
 </figure>
 
 <div class="table"><table>
-<caption>Measured by Winc’s authors on their Mac: the same test app built on each toolkit (Winc’s docs/performance.md).</caption>
+<caption>Measured by Winc’s authors on an Apple M4 Pro: the same small app built on CPUI (Winc’s toolkit) and GPUI 0.2.2 (Zed’s), 800 × 600, one number changing in every frame. From docs/performance.md of CPUI.</caption>
 <tr><th></th><th>CPU time per frame</th><th>Memory, idle</th><th>Memory, redrawing</th></tr>
 <tr><td><b class="c-w">CPU drawing</b> (Winc’s toolkit)</td><td>0.37–0.48 ms</td><td>28 MB</td><td>42 MB</td></tr>
 <tr><td><b class="c-z">GPU drawing</b> (Zed’s toolkit)</td><td>2.01–2.10 ms</td><td>52–53 MB</td><td>167 MB</td></tr>
 </table></div>
 
+<p>Two warnings, and the authors give both themselves. The table counts only the app’s own CPU time, not the work of the GPU. And a frame where one number changes is the best case for a program that redraws only what changed. So it doesn’t show that a CPU is faster at drawing, only that a small change needs very little of it.</p>
 <p>The GPU fills pixels far faster, but every frame pays a fixed setup: build the list, sort, upload, synchronise. An editor screen is mostly flat text that changes a little at a time, so the CPU path costs only the pixels it touches and skips the setup. Winc even avoids the final copy: it locks the compositor’s own buffer, paints into it and hands it over, rotating three of them; if none frees within 4 ms, it skips the frame rather than block.</p>
 
 
 <h2 id="work">Work that doesn’t fit in a frame</h2>
 
-<p>Some jobs do not fit in 8 ms: re-parsing a 5 000-line paste, searching a gigabyte. <span class="c-z">Zed</span> hands them to background threads reading a frozen snapshot of the rope, cheap thanks to the tree that counts. <span class="c-w">Winc</span> keeps one thread and slices the work: 3 ms right after a key, then 8 ms per frame, checking the clock every 256 lines.</p>
+<p>Some jobs do not fit in 8 ms: re-parsing a 5 000-line paste, searching a gigabyte. <span class="c-z">Zed</span> hands them to background threads reading a frozen snapshot of the rope, cheap thanks to the tree that counts. <span class="c-w">Winc</span> stays on its main thread and slices the search: 3 ms right after a key, then 8 ms per frame, checking the clock every 256 lines.</p>
 
 <figure data-fig="work">
   <figcaption><span><b>Three jobs on a timeline.</b> Pick a job. Red dashed lines are frame deadlines at 120 Hz. Bar lengths are illustrative; the 1 ms, 3 ms and 8 ms budgets are the real ones from the code.</span></figcaption>
 </figure>
 
-<p>Both keep the window responsive. Threads finish sooner but need data that cannot change under them, which is why Zed is built on snapshots and anchors. Slicing needs nothing special and uses one core. And a big paste costs Winc almost nothing to colour, because it never coloured the lines below the screen in the first place.</p>
+<p>Both keep the window responsive. Threads finish sooner but need data that cannot change under them, which is why Zed is built on snapshots and anchors. Slicing needs nothing special and uses one core. And a big paste costs Winc almost nothing to colour, because it hardly looks below the screen in the first place.</p>
 
 
 <h2 id="rust">Where Rust earns its keep</h2>
@@ -273,7 +275,7 @@
   <figcaption><span><b>One tree node, two owners.</b> Type a letter first, then take a snapshot and type again. The last button tries what Rust forbids, and shows the compiler’s real answer.</span></figcaption>
 </figure>
 
-<p>Two more places where the type system carries the rule. Winc’s document is an enum, a rope in memory or a file on disk, and any <code>match</code> that forgets the second case fails to build. And Winc’s renderer gets a <code>&amp;mut [u32]</code> over the screen’s own memory with a lifetime that ends at unlock, so keeping it one line too long is a compile error rather than a corrupted frame. With no garbage collector, memory is freed at a known line: Zed ships dropped syntax trees to a dedicated thread so freeing them never stalls typing, and Winc reuses its buffers so drawing a frame allocates nothing.</p>
+<p>Two more places where the type system carries the rule. Winc’s document is an enum, a rope in memory or a file on disk, and any <code>match</code> that forgets the second case fails to build. And Winc’s renderer gets a <code>&amp;mut [u32]</code> over the screen’s own memory with a lifetime that ends at unlock, so keeping it one line too long is a compile error rather than a corrupted frame. With no garbage collector, memory is freed at a known line: Zed ships dropped syntax trees to a dedicated thread so freeing them never stalls typing, and Winc’s toolkit reuses its buffers, so once a window has warmed up, drawing a frame allocates nothing.</p>
 
 
 <h2 id="whole">The whole picture</h2>
@@ -284,14 +286,15 @@
 <tr><td>Keep the text in one array</td><td>every key shifts the rest of the file</td><td>a rope; over 16 MB a list of pieces, the file stays on disk</td><td>a rope of 128-byte chunks</td></tr>
 <tr><td>Count lines from the top</td><td>a jump costs the whole file</td><td>counts in the tree; bookmarks every 64 lines</td><td>counts in the tree, bitmasks inside chunks</td></tr>
 <tr><td>Store cursors and marks as plain positions</td><td>every edit must fix them all</td><td>plain positions: fine with one user</td><td>anchors: “piece #1, letter 6”</td></tr>
-<tr><td>Re-colour the whole file on every key</td><td>cost grows with the file</td><td>visible lines only, a state per line</td><td>a syntax tree, patched; 1 ms, then a background thread</td></tr>
-<tr><td>Shape and rasterize every letter every frame</td><td>curves to pixels is slow</td><td>no shaping for ASCII; a two-frame cache</td><td>a two-frame line cache; a GPU atlas</td></tr>
+<tr><td>Re-colour the whole file on every key</td><td>cost grows with the file</td><td>only as far as the screen, a state per line</td><td>a syntax tree, patched; 1 ms, then a background thread</td></tr>
+<tr><td>Shape and rasterize every letter every frame</td><td>curves to pixels is slow</td><td>no shaping for ASCII; a two-map letter cache</td><td>a two-map cache of lines; letters in a GPU texture</td></tr>
 <tr><td>Redraw in a loop 120 times a second</td><td>burns battery doing nothing</td><td>draws only when something changed</td><td>draws only when something changed</td></tr>
 <tr><td>Do big jobs on the UI thread in one go</td><td>the window freezes</td><td>slices of 3–8 ms between frames</td><td>background threads on snapshots</td></tr>
 <tr><td>Keep the whole file in memory</td><td>memory = the file × several</td><td>over 16 MB: read once, only bookmarks stay</td><td>always kept, up to 6 GB</td></tr>
 </table></div>
 
-<p>None of these ideas is new. Piece tables are from the 1970s, gap buffers from the 1980s, ropes from the 1990s. What makes an editor fast is a discipline: at every step of the chain, ask “does this grow with the file or with the screen?” and refuse the first answer. A fast editor was possible all along.</p>
+<p>None of these ideas is new. Piece tables and gap buffers go back to the 1970s, ropes to the 1990s. What makes an editor fast is a discipline: at every step of the chain, ask “does this grow with the file or with the screen?” and refuse the first answer. A fast editor was possible all along.</p>
+<p class="mute">Checked against the source code of Winc (commit c56a6bd) and Zed (424843e), December 2026. Both change quickly, so details may differ by the time you read this.</p>
 
 </article>
 </main>
