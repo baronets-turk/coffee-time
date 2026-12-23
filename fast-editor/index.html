@@ -3,8 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Why a fast editor was possible all along</title>
+<title>How a fast code editor works: ropes, CRDTs, Zed vs Winc</title>
+<meta name="description" content="How text editors open huge files without lag: gap buffer, rope data structure, CRDT and tree-sitter in live figures, from the source code of Zed and Winc.">
+<meta name="keywords" content="how text editors work, code editor internals, rope data structure, gap buffer, piece table, CRDT, tree-sitter, syntax highlighting, text rendering, glyph cache, open large files, large log files, Zed editor, Winc editor, Rust">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="https://baronets-turk.github.io/coffee-time/fast-editor/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Coffee time">
+<meta property="og:title" content="Why a fast editor was possible all along">
+<meta property="og:description" content="Ropes, gap buffers, CRDTs and glyph caches in 17 live figures: how Zed and Winc open huge files and answer a key within one screen refresh.">
+<meta property="og:url" content="https://baronets-turk.github.io/coffee-time/fast-editor/">
+<meta property="og:image" content="https://baronets-turk.github.io/coffee-time/fast-editor/cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A rope: the text of a program stored as a tree of small chunks">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"TechArticle","headline":"Why a fast editor was possible all along","alternativeHeadline":"How a fast code editor works: ropes, gap buffers, CRDTs","description":"An interactive article on the data structures and rendering tricks behind two fast Rust text editors, Zed and Winc.","image":"https://baronets-turk.github.io/coffee-time/fast-editor/cover.png","url":"https://baronets-turk.github.io/coffee-time/fast-editor/","inLanguage":"en","datePublished":"2026-12-23","dateModified":"2026-12-23","author":{"@type":"Person","name":"baronets-turk","url":"https://github.com/baronets-turk"},"about":["Text editor","Rope data structure","Gap buffer","Conflict-free replicated data type","Tree-sitter","Syntax highlighting","Rust"],"isPartOf":{"@type":"WebSite","name":"Coffee time","url":"https://baronets-turk.github.io/coffee-time/"}}
+</script>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -20,7 +36,7 @@
 <main>
 <article id="top">
 
-<div class="kicker">Winc and Zed, read from their source code</div>
+<div class="kicker">How code editors work inside: Winc and Zed, read from their source code</div>
 <h1>Why a fast editor was possible all along</h1>
 
 <p>An editor looks like the simplest program on a computer: letters in a box. Yet the same box is expected to open a one-gigabyte log, answer a key in less than one screen refresh and scroll a million lines without a hitch. Behind that sit a dozen ideas, some from the 1970s, some quite recent. Every figure below is live: press, drag, type.</p>
@@ -39,7 +55,7 @@
 <p>An editor is never slow because its code is slow. It is slow when a step costs time in proportion to the <b>file</b> instead of the <b>screen</b>. A screen holds about 60 lines whether the file has a hundred or a hundred million.</p></div>
 
 
-<h2 id="gap">A gap at the cursor</h2>
+<h2 id="gap">The gap buffer: a gap at the cursor</h2>
 
 <p>The obvious store is one array of bytes, exactly what you get by reading the file. Type a letter near the top of a 1 GB file and every byte after it shifts one place: about 100 ms per key, twelve frames. The 1980s fix is wonderfully lazy: people type in bursts at one spot, so keep an empty <b>gap</b> right at the cursor. Typing writes into the gap and nothing moves.</p>
 
@@ -50,7 +66,7 @@
 <p>Click far away and the gap has to travel there, costing the distance. Worse, handing a frozen copy of the text to another thread still means copying the whole file, because the next key changes the array in place. Both problems are what the next idea dissolves.</p>
 
 
-<h2 id="rope">A tree that counts</h2>
+<h2 id="rope">The rope: a tree that counts</h2>
 
 <p>Cut the text into small chunks and hang them in a balanced tree, a <b>rope</b>. Every node remembers how many lines and bytes sit below it. To find line N, walk down and skip whole subtrees by their counts without ever opening them. To insert, rebuild only the path from the root to one chunk. Zed keeps every file this way; Winc only files up to 16 MB. What it does with bigger ones gets its own section, once the tree is finished.</p>
 
@@ -84,7 +100,7 @@
 <p>Zed builds this tree for every file it opens. Winc builds one too, but <b>only for files up to 16 MB</b>. Anything bigger it stores in a completely different way.</p>
 
 
-<h2 id="bigfile">Winc over 16 MB: bookmarks, not a tree</h2>
+<h2 id="bigfile">Large files in Winc: bookmarks, not a tree</h2>
 
 <p>A tree has a price: the whole text sits in memory, in its leaves. For a source file nobody notices. For a 1 GB log it means a gigabyte and more, while you look at 60 lines of it. So above 16 MB Winc builds no tree and leaves the text where it already is, <b>on disk</b>.</p>
 <p>But then how does it find line 5 000 000? The file still doesn’t say where its lines start, so Winc also reads all of it once, counting line breaks. The difference is what it keeps. The text is forgotten as soon as it is counted, and every 64 lines or so Winc writes down one note: “line 4 097 starts at byte 372 736”. That note is a <b>bookmark</b>: a line number and the place in the file where that line begins.</p>
@@ -133,7 +149,7 @@
 <p>That is the whole link between the two: <b>a position</b>. The tree turns “line 700” into positions, and the list says what sits at them. Neither stores anything about the other. That keeps both simple, but it has a price, and you saw it in step 4: type a line at the top, and every mark below points at the wrong letter.</p>
 
 
-<h2 id="anchors">Positions that stick to their words</h2>
+<h2 id="anchors">Anchors and CRDT: positions that stick to their words</h2>
 
 <p>So after every key someone has to keep the marks on their words. The two editors do it in opposite ways.</p>
 <p><b class="c-w">Winc</b> does what step 5 did. A mark is a plain position, and after every edit Winc moves each mark that sits after the change. With one cursor that costs nothing; with thousands of underlines, Winc moves the far ones in one go by the same distance.</p>
@@ -173,7 +189,7 @@
 <p>In a file that Winc left on disk the walk is the same idea with bookmarks: the nearest one before the position, then a short read.</p>
 
 
-<h2 id="state">Colour: remember one thing per line</h2>
+<h2 id="state">Syntax highlighting: remember one thing per line</h2>
 
 <p>Colouring is the step most likely to grow with the file, because a <code>/*</code> opened 300 lines up turns everything below into a comment. Winc stores one tiny state at the start of each line, “inside a comment or not”. After an edit it re-scans from that line and stops as soon as a line starts in the same state as before: from there on nothing can differ.</p>
 
@@ -185,7 +201,7 @@
 <p>So colour works in a file of any size, with one honest shortcut. Jump to line 5 000 000 and nobody knows the state there, because the lines above were never scanned. Winc starts a hundred or two lines higher and assumes it is not inside a comment. Usually that is right. If a comment opened further up than that, its text will be coloured as code.</p>
 
 
-<h2 id="tree">Colour: patch the tree, don’t rebuild it</h2>
+<h2 id="tree">Tree-sitter: patch the tree, don’t rebuild it</h2>
 
 <p>Zed parses the whole file into a syntax tree with tree-sitter. After an edit it marks the nodes that touch the change, re-parses around them and reuses every other subtree. The main thread gets 1 ms for this; if that is not enough, a background thread finishes while the screen keeps the old tree, shifted to match the new text.</p>
 
@@ -196,7 +212,7 @@
 <p>Delete a brace and the parser does not give up: it inserts a <code>MISSING }</code> node and carries on, so colours stay right while you are halfway through typing. The tree buys real features, such as “select the enclosing block”, an outline and SQL coloured inside a Go string. It also stays in memory as long as the file is open, part of those 3.5 GB.</p>
 
 
-<h2 id="glyphs">Draw each letter once</h2>
+<h2 id="glyphs">The glyph cache: draw each letter once</h2>
 
 <p>A font stores letters as curves, and turning curves into pixels is slow. So both editors cache letter bitmaps, and the clever part is how they forget. Keep two maps, this frame and last frame. A hit in either moves the letter into this frame’s map. At the end of a frame, last frame’s map is thrown away whole. No timestamps, no LRU list.</p>
 
@@ -207,7 +223,7 @@
 <p>Code uses a small alphabet, so almost every letter is a hit and the cache sizes itself to the screen: Winc’s stays at 2–4 MB. Winc then skips shaping outright for plain ASCII: in a monospace font a letter goes at column × cell width, and real shaping runs only for scripts like Arabic or for ligatures.</p>
 
 
-<h2 id="paint">The CPU beats the GPU</h2>
+<h2 id="paint">Text rendering: the CPU beats the GPU</h2>
 
 <p>Here the two editors part ways completely. Zed turns a frame into a list of shapes, sorts it into batches, copies it to the GPU and issues draw calls. Winc has the CPU write pixels straight into the buffer the screen will show, on up to 4 cores in strips.</p>
 
