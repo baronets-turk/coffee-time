@@ -37,29 +37,36 @@
 <div class="kicker">What is a gap buffer?</div>
 <h1>The empty space that follows your cursor</h1>
 
-<p>A <b>gap buffer</b> is an array of text with a hole in it, and the hole is always at the cursor. Typing fills the hole, so none of the other letters have to move. Emacs stores text this way, and so does Edit, Microsoft’s new editor for the terminal.</p>
+<p>A <b>gap buffer</b> is a way to keep a file in memory. The whole file is in one array, and the array has a hole in it: the <b>gap</b>. New letters go into the gap, so the other letters don’t have to move. Emacs works this way. So does Edit, Microsoft’s new editor for the terminal.</p>
 
 
 <h2 id="problem">An array has no room in the middle</h2>
 
-<p>The simplest way to keep a file in memory is one long array of letters. Adding a letter at the end is easy. But people rarely type at the end. Put a letter in the middle, and every letter after it has to shift one place to the right. In a 100 MB file that can be nearly 100 MB moved <b>for each key you press</b>.</p>
-<p>Now notice how people actually type: many letters in a row, all in one place. So the array doesn’t need free room everywhere. It needs it in one place, where the cursor is.</p>
+<p>The simplest way to keep a file in memory is one long array. To add a letter at the end is easy. But put a letter in the middle, and every letter after it has to move one place to the right. In a 100 MB file that can be almost 100 MB <b>for each key you press</b>.</p>
+<p>But people type many letters in a row, in one place. So the array needs free cells in one place only: where you type.</p>
 
-<figure data-fig="race">
-  <figcaption><span><b>The same keys, two ways to store the text.</b> Red cells are the letters that had to move. Type a few letters, then send the cursor to the start and type again. You can also click a letter.</span></figcaption>
+
+<h2 id="how">How a gap buffer works, step by step</h2>
+
+<figure data-fig="steps">
+  <figcaption><span><b>One small file, from open to save.</b> Read it from top to bottom. The red line is the cursor, the striped cells are the gap. <b class="c-new">Blue</b> letters are new, <b class="c-hot">red</b> letters had to move. The bands show where each part of the text goes next.</span></figcaption>
 </figure>
 
+<p><b>Moving the cursor is free.</b> The gap waits in the old place (step 3). It comes to the cursor only when you type (step 4).</p>
+<p><b>The price is the distance.</b> Only the letters between the old place and the new one move. The rest of the file stays where it is.</p>
+<p><b>When the gap is full,</b> the editor takes a bigger array and copies the whole text into it, once. If the array doubles each time, this is very rare.</p>
 
-<h2 id="how">How a gap buffer works</h2>
 
-<p>The buffer is one array and two numbers: where the gap starts and where it ends. Everything before the gap is the text in front of the cursor, everything after it is the rest.</p>
-<p><b>Type a letter:</b> write it into the first free cell and move the start of the gap by one. <b>Backspace:</b> move the start back by one. The old letter stays in memory, but it now belongs to the gap, so it no longer counts. <b>Move the cursor:</b> carry the letters in between from one side of the gap to the other. <b>Read letter number i:</b> if it lies past the gap, skip the gap.</p>
-<p>And when the gap is full? Take a bigger array and copy everything once. If the array doubles every time, this happens so rarely that it adds almost nothing per key.</p>
+<h2 id="try">Array vs gap buffer: try it</h2>
+
+<figure data-fig="race">
+  <figcaption><span><b>The same keys, two ways to store the file.</b> Red letters had to move. Type a few letters. Then send the cursor to the start: nothing moves. Then type again. You can also click a letter.</span></figcaption>
+</figure>
 
 
 <h2 id="code">A gap buffer in Go</h2>
 
-<p>That is the whole idea, and the code is hardly longer. It works with bytes; a real editor also has to take care not to put the cursor inside a letter that takes several bytes.</p>
+<p>The buffer is one array and two numbers: where the gap starts and where it ends. This code works with bytes. A real editor also checks that the cursor is not inside a letter of several bytes.</p>
 
 <div class="code">
 <div class="code-file">gap.go</div>
@@ -68,7 +75,7 @@
     data       []<i class="y">byte</i>
     start, end <i class="y">int</i>
 }</pre></div>
-<div class="code-part"><p>Moving the cursor. Only the letters between the old place and the new one are copied.</p>
+<div class="code-part"><p>Step 4: the gap comes to the cursor. The editor calls this before an edit, not on each cursor move.</p>
 <pre>
 <i class="k">func</i> (b *<i class="y">Buffer</i>) <i class="f">MoveTo</i>(pos <i class="y">int</i>) {
     <i class="k">if</i> pos &lt; b.start {
@@ -118,26 +125,26 @@
 
 <h2 id="cost">What a jump costs</h2>
 
-<p>Nothing is free: the gap buffer moves the work from typing to jumping. Go from the top of the file to the bottom and type there, and the whole file has to pass across the gap. The Emacs manual warns about exactly this: the first edit after a far jump in a large buffer “sometimes involves a noticeable delay”.</p>
-<p>How noticeable? Less than it sounds, because copying memory is one of the fastest things a computer does.</p>
+<p>The worst case: you type at the top of the file, then go to the bottom and type there. The whole file has to move. The Emacs manual warns about it: in a large file the first edit after a far jump “sometimes involves a noticeable delay”.</p>
+<p>How long is it? Usually very short, because computers copy memory very fast.</p>
 
 <figure data-fig="cost">
   <figcaption><span><b>Moving letters against the clock.</b> Each mark on the scale is a hundred times longer than the one before. The figure assumes 10 GB per second, a careful guess for a laptop; an Apple M4 Pro managed 26 when I measured it.</span></figcaption>
 </figure>
 
-<p>In source code, then, a jump costs nothing you could feel. Emacs softens it even more: while you only look around, the gap stays where it was, and it moves when you actually type.</p>
+<p>So in a file with code you will never feel it. You need a file of hundreds of megabytes.</p>
 
 
 <h2 id="limits">Where a gap buffer stops being enough</h2>
 
-<p><b>Several cursors.</b> There is one gap, and it can only be in one place. With cursors at the top and at the bottom, each key drags the gap across the file.</p>
-<p><b>Background work.</b> A spell checker or a parser wants to read the text while you type. But the next key changes the array under its hands, so it needs either a lock or a full copy.</p>
-<p><b>Line numbers.</b> The array doesn’t know where line 5 000 starts. That needs a separate list of lines, kept up to date after each edit.</p>
+<p><b>Several cursors.</b> There is only one gap. With one cursor at the top and one at the bottom, the gap has to cross the whole file on each key.</p>
+<p><b>Work in the background.</b> A spell checker wants to read the text while you type. But each key changes the same array. So the checker needs a lock or a full copy.</p>
+<p><b>Line numbers.</b> The array doesn’t know where line 5 000 starts. The editor needs a separate list of lines and has to update it after each edit.</p>
 
 
 <h2 id="versus">Gap buffer vs rope vs piece table</h2>
 
-<p>The two main rivals solve those problems by cutting the text up. A <b>rope</b> keeps small chunks of it in a tree. A <b>piece table</b> never touches the original text and keeps a list of what comes from where.</p>
+<p>These are three different ways to store a file, and an editor picks one for each file. A <b>gap buffer</b> is one array, without a tree. A <b>rope</b> cuts the file into small chunks, and the chunks are the leaves of a tree. A <b>piece table</b> doesn’t change the original text at all: it keeps new text separately, with a list of what comes from where.</p>
 
 <div class="table"><table>
 <caption>A tree makes a step cheap: even in a huge file it is only a few levels deep. The piece table here keeps its pieces in a tree, as VS Code does; Winc keeps them in a plain list.</caption>
@@ -161,6 +168,7 @@
 
 <script src="lib.js"></script>
 <script src="progress.js"></script>
+<script src="figures/steps.js"></script>
 <script src="figures/race.js"></script>
 <script src="figures/cost.js"></script>
 </body>

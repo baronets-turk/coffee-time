@@ -122,4 +122,7 @@ input[type=range]::-moz-range-thumb{width:10px;height:34px;border:0;border-radiu
   .code-part pre{grid-column:2}
   .code-part p{grid-column:1;grid-row:1;margin:0;border:0;border-right:2px solid var(--line);padding:4px 12px 10px 0;font-size:13px;text-align:right;color:var(--mute)}
 }
+.c-new{color:var(--accent)}.c-hot{color:var(--hot)}
+figure[data-fig="steps"] .w-reset{display:none}
+@media(max-width:600px){figure[data-fig="race"] .kv{display:grid;grid-template-columns:3fr 2fr;gap:4px 16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}html{scroll-behavior:auto}}

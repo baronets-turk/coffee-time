@@ -1,79 +1,108 @@
 figure('race', (el, api) => {
-  const CELLS = 24, FREE = 5, MOST = 18, TYPED = 'abcdefgh';
-  const s = { text: [...'fast editor'], cur: 5, gap: FREE, arr: [0, 0], gb: [0, 0], arrHot: [], gapHot: [], k: 0 };
-  let say = 'The same text, stored in two ways. The red line is the cursor. Type a letter and see what has to move.';
+  const CELLS = 24, FREE = 5, MOST = 18, TYPED = 'abcdefgh', L = 6, ROW = [32, 124], SLIDE = 500;
+  let ids = 0, k = 0, later = null, stop = () => {};
+  const letter = ch => ({ ch, id: ids++ });
+  const s = { text: [...'fast editor'].map(letter), cur: 5, at: 5, gap: FREE, moved: [0, 0], total: [0, 0], hot: [new Set(), new Set()] };
+  let say = 'The whole file is in the array, twice. The red line is the cursor. Type a letter.';
+
+  const goal = () => {
+    const m = new Map([['c0', s.cur], ['c1', s.cur <= s.at ? s.cur : s.cur + s.gap]]);
+    s.text.forEach((t, i) => { m.set('a' + t.id, i); m.set('g' + t.id, i < s.at ? i : i + s.gap); });
+    return m;
+  };
+  let pos = goal();
+  const cell = W => Math.min(34, (W - 12) / CELLS);
 
   const f = api.fig(el, (g, W) => {
-    const c = api.pal(), cw = Math.min(34, (W - 12) / CELLS), h = Math.min(38, cw * 1.6), L = 6;
-    const row = (y, title, cells, hot, cursor) => {
+    const c = api.pal(), cw = cell(W), h = Math.min(38, cw * 1.6);
+    const row = (r, title, key) => {
+      const y = ROW[r];
       api.text(g, title, L, y - 18, c.mute, 'left', 12.5, 600, false);
-      for (let i = 0; i < CELLS; i++) {
-        const x = L + i * cw, ch = cells[i];
-        if (ch === undefined) { api.box(g, x + 1, y, cw - 2, h, null, api.alpha(c.line, 0.6)); continue; }
-        if (ch === null) {
-          api.box(g, x + 1, y, cw - 2, h, api.alpha(c.a, 0.1), null);
-          g.save(); g.beginPath(); g.rect(x + 1, y, cw - 2, h); g.clip();
-          for (let d = -h; d < cw; d += 7) api.line(g, [x + d, y + h], [x + d + h, y], api.alpha(c.a, 0.45), 1);
-          g.restore();
-          continue;
-        }
-        const on = hot.includes(i);
-        api.box(g, x + 1, y, cw - 2, h, on ? api.alpha(c.hot, 0.16) : c.card, on ? c.hot : c.line);
-        api.mono(g, ch === ' ' ? '·' : ch, x + cw / 2, y + h / 2, ch === ' ' ? c.mute : c.ink, 'center', Math.min(16, cw * 0.72), 500, false);
+      for (let i = 0; i < CELLS; i++) api.box(g, L + i * cw + 1, y, cw - 2, h, null, api.alpha(c.line, 0.6));
+      if (r && s.gap) {
+        const x = L + s.at * cw + 1, w = s.gap * cw - 2;
+        api.box(g, x, y, w, h, api.alpha(c.a, 0.1), null);
+        g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+        for (let d = -h; d < w; d += 7) api.line(g, [x + d, y + h], [x + d + h, y], api.alpha(c.a, 0.45), 1);
+        g.restore();
+        api.text(g, s.at === s.cur ? 'the gap' : 'the gap waits here', Math.max(L + 56, x + w / 2), y + h + 14, c.a, 'center', 12, 600, false);
       }
-      g.fillStyle = c.hot; g.fillRect(L + cursor * cw - 1.5, y - 6, 3, h + 12);
+      for (const t of s.text) {
+        const x = L + pos.get(key + t.id) * cw, on = s.hot[r].has(t.id);
+        api.box(g, x + 1, y, cw - 2, h, c.card, null);
+        api.box(g, x + 1, y, cw - 2, h, on ? api.alpha(c.hot, 0.16) : null, on ? c.hot : c.line);
+        api.mono(g, t.ch === ' ' ? '·' : t.ch, x + cw / 2, y + h / 2, t.ch === ' ' ? c.mute : c.ink, 'center', Math.min(16, cw * 0.72), 500, false);
+      }
+      g.fillStyle = c.hot; g.fillRect(L + pos.get('c' + r) * cw - 1.5, y - 6, 3, h + 12);
     };
-    row(32, 'A plain array: free cells only at the end', s.text, s.arrHot, s.cur);
-    row(124, 'A gap buffer: free cells at the cursor', [...s.text.slice(0, s.cur), ...Array(s.gap).fill(null), ...s.text.slice(s.cur)], s.gapHot, s.cur);
-    if (s.gap) api.text(g, 'the gap', L + (s.cur + s.gap / 2) * cw, 124 + h + 14, c.a, 'center', 12, 600, false);
+    row(0, 'A plain array: free cells only at the end', 'a');
+    row(1, 'A gap buffer: free cells in the gap', 'g');
   }, { height: 190, onTap: (x, y) => {
-    const cw = Math.min(34, (f.W - 12) / CELLS), i = Math.floor((x - 6) / cw), at = y > 95 && i >= s.cur ? Math.max(s.cur, i - s.gap) : i;
-    if (at >= 0 && at <= s.text.length) go(at);
+    flush();
+    const i = Math.floor((x - L) / cell(f.W)), to = y < 95 || i <= s.at ? i : i < s.at + s.gap ? s.at : i - s.gap;
+    if (to >= 0 && to <= s.text.length) go(to);
   } });
   f.canvas.style.cursor = 'pointer';
 
-  const out = api.readout(el), range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
-  const letters = n => `${n} letter${n === 1 ? '' : 's'}`;
-  const draw = () => {
-    f.redraw();
-    out.innerHTML = `<div class="kv"><span>plain array, moved now<b class="${s.arr[0] ? 'bad' : 'ok'}">${s.arr[0]}</b></span><span>in total<b>${s.arr[1]}</b></span><span>gap buffer, moved now<b class="${s.gb[0] ? 'bad' : 'ok'}">${s.gb[0]}</b></span><span>in total<b>${s.gb[1]}</b></span></div><div class="note">${say}</div>`;
+  const out = api.readout(el), letters = n => `${n} letter${n === 1 ? '' : 's'}`;
+  const show = () => {
+    const from = pos, to = goal();
+    stop();
+    const step = p => { const e = 1 - Math.pow(1 - p, 3); pos = new Map([...to].map(([key, v]) => { const a = from.get(key) ?? v; return [key, a + (v - a) * e]; })); f.redraw(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) step(1); else { step(0); stop = api.play(SLIDE, step); }
+    out.innerHTML = `<div class="kv">${['array', 'gap buffer'].map((n, r) => `<span>${n}, moved now<b class="${s.moved[r] ? 'bad' : 'ok'}">${s.moved[r]}</b></span><span>in total<b>${s.total[r]}</b></span>`).join('')}</div><div class="note">${say}</div>`;
     B.type.disabled = s.text.length >= MOST;
     B.back.disabled = !s.cur;
   };
-  const count = (a, b) => { s.arr = [a, s.arr[1] + a]; s.gb = [b, s.gb[1] + b]; };
-  const type = () => {
+  const count = (a, b, counted = 0) => { s.moved = [a, b]; s.total = [s.total[0] + a, s.total[1] + b - counted]; };
+  const idsOf = (a, b) => new Set(s.text.slice(a, b).map(t => t.id));
+  const flush = () => { if (!later) return; clearTimeout(later.timer); const run = later.run; later = null; run(); };
+  api.onDispose(() => { stop(); if (later) clearTimeout(later.timer); });
+
+  const edit = change => {
+    flush();
+    const d = s.gap ? Math.abs(s.cur - s.at) : 0;
+    if (!d) { s.at = s.cur; change(0, new Set()); return; }
+    const hot = idsOf(Math.min(s.cur, s.at), Math.max(s.cur, s.at));
+    s.at = s.cur; s.hot = [new Set(), hot];
+    count(0, d);
+    say = `<b>First</b> the gap comes to the cursor: ${letters(d)} move.`;
+    show();
+    later = { run: () => change(d, hot), timer: setTimeout(flush, SLIDE + 500) };
+  };
+  const type = () => edit((d, hot) => {
     const right = s.text.length - s.cur, full = !s.gap, all = s.text.length;
     if (full) s.gap = FREE;
-    s.text.splice(s.cur, 0, TYPED[s.k++ % TYPED.length]);
-    s.cur++; s.gap--;
-    count(right, full ? all : 0);
-    s.arrHot = range(s.cur, s.text.length);
-    s.gapHot = full ? [...range(0, s.cur - 1), ...range(s.cur + s.gap, s.text.length + s.gap)] : [];
-    say = full ? `The gap was full, so the gap buffer took a bigger array and copied all ${letters(all)} into it. In a real editor this is rare: each time the array grows by a lot.`
-      : right ? `The array had to shift ${letters(right)} to make room. The gap buffer wrote into its first free cell, and nothing moved.` : 'At the very end both are equally good: the array has free cells there too.';
-    draw();
-  };
-  const back = () => {
+    s.hot = [idsOf(s.cur, all), full ? idsOf(0, all) : hot];
+    s.text.splice(s.cur, 0, letter(TYPED[k++ % TYPED.length]));
+    s.cur++; s.at++; s.gap--;
+    pos.set('a' + s.text[s.cur - 1].id, s.cur - 1); pos.set('g' + s.text[s.cur - 1].id, s.cur - 1);
+    count(right, full ? all : d, d);
+    say = full ? `The gap was full. The gap buffer took a bigger array and copied all ${letters(all)}. This is rare.`
+      : d ? `First the gap came: ${letters(d)} moved. <b>Then</b> the new letter went into it. The next letter here is free.`
+        : right ? `Array: ${letters(right)} moved to make room. Gap buffer: the letter went into the gap, nothing moved.` : 'At the very end both are free: the array has empty cells there too.';
+    show();
+  });
+  const back = () => edit((d, hot) => {
+    if (!s.cur) return;
     const right = s.text.length - s.cur;
-    s.text.splice(--s.cur, 1); s.gap++;
-    count(right, 0);
-    s.arrHot = range(s.cur, s.text.length); s.gapHot = [];
-    say = `The array has to close the hole: ${letters(right)} shifted. In the gap buffer the deleted letter simply became part of the gap.`;
-    draw();
-  };
+    s.hot = [idsOf(s.cur, s.text.length), hot];
+    s.text.splice(--s.cur, 1); s.at--; s.gap++;
+    count(right, d, d);
+    say = `Array: ${right ? `${letters(right)} moved to close the hole` : 'nothing moved, it was the last letter'}. Gap buffer: the gap grew by one cell${d ? ', after it came to the cursor' : ', nothing moved'}.`;
+    show();
+  });
   const go = to => {
-    const d = Math.abs(to - s.cur), from = s.cur;
-    s.cur = to;
-    count(0, s.gap ? d : 0);
-    s.arrHot = [];
-    s.gapHot = !s.gap ? [] : to < from ? range(to + s.gap, from + s.gap) : range(from, to);
-    say = !d ? 'The cursor is already there.' : s.gap ? `This is the price. The gap follows the cursor, so the ${letters(d)} in between had to move to its other side. In the array only the cursor moved.` : 'The gap is empty right now, so there was nothing to carry.';
-    draw();
+    flush();
+    s.cur = to; s.hot = [new Set(), new Set()];
+    count(0, 0);
+    say = to === s.at ? 'The cursor is at the gap. Typing here is free.' : `Only the cursor moved. The gap waits in the old place.${s.text.length < MOST ? ' Now type a letter.' : ''}`;
+    show();
   };
   const c = api.controls(el), B = {};
   B.type = c.button({ label: 'Type a letter', primary: true, onClick: type });
   B.back = c.button({ label: 'Backspace', onClick: back });
   c.button({ label: 'Cursor → start', onClick: () => go(0) });
-  c.button({ label: 'Cursor → end', onClick: () => go(s.text.length) });
-  draw();
-}, { '.note': innerWidth < 600 ? 48 : 0 });
+  c.button({ label: 'Cursor → end', onClick: () => { flush(); go(s.text.length); } });
+  show();
+}, { '.note': innerWidth < 600 ? 48 : 24 });
