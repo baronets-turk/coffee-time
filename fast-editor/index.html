@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Why a fast editor was possible all along</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<button id="menu" type="button" aria-label="Sections">☰</button>
+<nav>
+  <a class="all" href="../index.html">← All articles</a>
+  <a class="brand" href="#top">How a code editor works inside</a>
+  <ol id="toc"></ol>
+</nav>
+
+<main>
+<article id="top">
+
+<div class="kicker">Winc and Zed, read from their source code</div>
+<h1>Why a fast editor was possible all along</h1>
+
+<p>An editor looks like the simplest program on a computer: letters in a box. Yet the same box is expected to open a one-gigabyte log, answer a key in less than one screen refresh and scroll a million lines without a hitch. Behind that sit a dozen ideas, some from the 1970s, some quite recent. Every figure below is live: press, drag, type.</p>
+<p>Two Rust editors serve as examples, and they are fast in opposite ways. <b class="c-w">Winc</b> bets on doing less: it only ever looks at what is on screen. <b class="c-z">Zed</b> bets on knowing more: the whole file, its syntax tree, its full edit history. Watch for that split in every section.</p>
+
+
+<h2 id="budget">Eight milliseconds</h2>
+
+<p>Press a key and the editor runs the same chain: store the letter, find the visible lines, colour the words, turn letters into little pictures, fill the pixels. A screen refreshes 120 times a second, so the whole chain has <b>8.3 ms</b>.</p>
+
+<figure data-fig="chain">
+  <figcaption><span><b>From a key press to pixels.</b> Point at a step, or tap it, to see the question it answers and how each editor answers it. Each step gets a section below.</span></figcaption>
+</figure>
+
+<div class="key"><b>The one rule</b>
+<p>An editor is never slow because its code is slow. It is slow when a step costs time in proportion to the <b>file</b> instead of the <b>screen</b>. A screen holds about 60 lines whether the file has a hundred or a hundred million.</p></div>
+
+
+<h2 id="gap">A gap at the cursor</h2>
+
+<p>The obvious store is one array of bytes, exactly what you get by reading the file. Type a letter near the top of a 1 GB file and every byte after it shifts one place: about 100 ms per key, twelve frames. The 1980s fix is wonderfully lazy: people type in bursts at one spot, so keep an empty <b>gap</b> right at the cursor. Typing writes into the gap and nothing moves.</p>
+
+<figure data-fig="gap">
+  <figcaption><span><b>The gap buffer.</b> Type a few letters, then jump the cursor somewhere else. Click a letter in the figure to put the cursor there. The hatched cells are the gap.</span></figcaption>
+</figure>
+
+<p>Click far away and the gap has to travel there, costing the distance. Worse, handing a frozen copy of the text to another thread still means copying the whole file, because the next key changes the array in place. Both problems are what the next idea dissolves.</p>
+
+
+<h2 id="rope">A tree that counts</h2>
+
+<p>Cut the text into small chunks and hang them in a balanced tree, a <b>rope</b>. Every node remembers how many lines and bytes sit below it. To find line N, walk down and skip whole subtrees by their counts without ever opening them. To insert, rebuild only the path from the root to one chunk. Zed keeps every file this way; Winc only files up to 16 MB. What it does with bigger ones gets its own section, once the tree is finished.</p>
+
+<figure data-fig="rope">
+  <figcaption><span><b>A rope of Go code.</b> A small rope: up to 4 lines per chunk, up to 4 children per node. Pick a line, find it, then insert a line there and watch which nodes are new.</span></figcaption>
+</figure>
+
+<p>Here is the trick that pays for everything later: old nodes are <b>never modified</b>. The new path points at the untouched subtrees, now shared by the old version and the new one. So the previous version of the text survives every edit for free, and a background thread can keep reading it with no lock and no copy. Zed’s chunks hold at most 128 bytes, a node has up to 12 children, and a snapshot of a 1 GB file is one pointer copy.</p>
+
+
+<h2 id="popcount">Line numbers in one instruction</h2>
+
+<p>The tree gets you to the right chunk, but inside it you still need “which line is byte 57 on?”. The slow way is a loop comparing bytes with <code>\n</code>. Zed stores a 128-bit <b>bitmask</b> next to each chunk, one bit per byte, set where there is a line break. The answer is the number of ones below bit 57, and a CPU counts the ones of a 64-bit word in a single instruction.</p>
+
+<figure data-fig="masks">
+  <figcaption><span><b>A chunk and its masks.</b> Edit the chunk (up to 32 bytes here; real chunks hold 128) and move the byte position. The tinted bits are the ones below the position; their count is the answer.</span></figcaption>
+</figure>
+
+<p>Anything you can mark per byte can be counted this way. Zed keeps four masks per chunk: line breaks, tabs (a tab is several columns wide), letter starts (a UTF-8 letter is 1 to 4 bytes) and UTF-16 units, which language servers speak. Not one of those questions needs a loop.</p>
+
+
+<h2 id="build">Where the tree comes from</h2>
+
+<p>Finding line 5 000 000 takes a few steps because every node already knows its counts. But somebody had to fill those counts in, and the file on disk does not contain them: it is just bytes. So does opening a file mean reading all of it? <b>Yes, in both editors.</b> There is no way to know where line 5 000 000 starts without having seen the 4 999 999 line breaks before it.</p>
+<p>Zed reads the file in blocks of 1 MB. A block is cut into about 8 000 chunks, several cores count their line breaks and fill their masks, the chunks are grouped by 12 into nodes, the nodes by 12 again, and the finished branch is hung on the tree.</p>
+
+<figure data-fig="build">
+  <figcaption><span><b>From a file to a tree.</b> A small log: chunks of 32 letters, up to 4 children per node. Read it block by block and watch the tree grow from the bottom up. ↵ marks a line break.</span></figcaption>
+</figure>
+
+<p>Zed builds this tree for every file it opens. Winc builds one too, but <b>only for files up to 16 MB</b>. Anything bigger it stores in a completely different way.</p>
+
+
+<h2 id="bigfile">Winc over 16 MB: bookmarks, not a tree</h2>
+
+<p>A tree has a price: the whole text sits in memory, in its leaves. For a source file nobody notices. For a 1 GB log it means a gigabyte and more, while you look at 60 lines of it. So above 16 MB Winc builds no tree and leaves the text where it already is, <b>on disk</b>.</p>
+<p>But then how does it find line 5 000 000? The file still doesn’t say where its lines start, so Winc also reads all of it once, counting line breaks. The difference is what it keeps. The text is forgotten as soon as it is counted, and every 64 lines or so Winc writes down one note: “line 4 097 starts at byte 372 736”. That note is a <b>bookmark</b>: a line number and the place in the file where that line begins.</p>
+
+<figure data-fig="bookmark-small">
+  <figcaption><span><b>What a bookmark is.</b> A file of 16 lines with a bookmark at every 4th; in Winc they are about 64 lines apart. Read the file once, then pick a line. Line numbers appear only where Winc knows them.</span></figcaption>
+</figure>
+
+<p>So going to a line always takes two steps. <b>First</b>, in memory, find the last bookmark before that line. <b>Second</b>, on disk, open the file at the byte it names, read a little and count the few line breaks that are left.</p>
+<p>With four bookmarks the first step is a glance. A 1 GB log has about 184 000 of them, and checking one after another would be slow. But the list is sorted by line, so Winc looks at the bookmark in the middle: is its line before ours or past it? That rules out half the list. Then it looks at the middle of what is left, and so on. This is a binary search, and about 18 looks are enough.</p>
+<p>Why not a bookmark for every line? It would save nothing you could feel, because 64 lines are only a few kilobytes, one small read. And the list would be 64 times longer: 270 MB instead of 4 MB.</p>
+
+<figure data-fig="bookmarks">
+  <figcaption><span><b>The same two steps in a real-size file.</b> Each bar is the whole list of bookmarks. The black tick is the one Winc looks at, the dark part is the half it keeps. Only the first five looks are drawn. Play the jump, or pick another line.</span></figcaption>
+</figure>
+
+<p>And if you type into such a file? The file on disk is not touched, so the bookmarks stay right. Next to them Winc keeps a second short list: what the document is made of now. At first it has one entry, “the whole file”. Type a word in the middle and there are three: “the file up to here”, “the word you typed”, “the rest of the file”. Only your word is in memory; the other two entries just say from where to where. Saving walks this list from top to bottom and writes the result out as a new file.</p>
+<p>Why not do this for small files as well? Because now scrolling has to read from the disk. That is worth it only when the text is too big to keep, and Winc’s authors drew that line at 16 MB.</p>
+
+
+<h2 id="size">From a megabyte to a terabyte</h2>
+
+<p>Now put the two side by side and make the file bigger. Each new level of a tree in Zed holds 12 times more text, so the tree grows very wide and hardly any taller: from 1 GB to 1 TB the text grows a thousandfold and the path to a line gets three steps longer. Winc’s bookmarks simply get sparser, so there are never many more than a million of them: a terabyte costs 24 MB, with one bookmark per megabyte of text.</p>
+
+<figure data-fig="size">
+  <figcaption><span><b>A tree and a list of bookmarks at any size.</b> Pick a file size. Each bar is one level of the tree; its width is on a log scale, or the bottom ones would not fit in the room. The red line is the path to one line of text. At 1 MB Winc has a tree too.</span></figcaption>
+</figure>
+
+<p>So finding a line in a terabyte is easy either way; <b>building and keeping the tree</b> is what hurts. Zed refuses files over 6 GB, and a comment next to that limit in the source says why: a 10 GB file once took more than 64 GB of RAM. The multiplier is everything Zed keeps around the text: tree nodes, masks, history, syntax.</p>
+<p>And the promise to open a terabyte in a split second? Neither editor can. A program like <code>less</code> can, because it shows the first screen and doesn’t know the line numbers yet. The famous number from Winc’s authors, 3.9 GB in 154 ms, is a full read too, split between up to 8 threads: 25 GB a second, faster than an SSD delivers, so the file must have been sitting in the system’s memory already.</p>
+
+<div class="key"><b>The same 1 GB log on this Mac</b>
+<p><b class="c-w">Winc: 53 MB.</b> <b class="c-z">Zed: 3.5 GB.</b> Both read the whole file. The difference is what they keep.</p></div>
+
+
+<h2 id="marks">What the tree doesn’t know</h2>
+
+<p>Big files are done. Take an ordinary one: <code>shop.go</code>, a thousand lines. You open it, and the whole text goes into a tree, as before. That tree answers every question about the <b>text</b>: what is on line 700, where it starts.</p>
+<p>But some things on the screen are not text. The cursor blinks after some letter. A red line runs under a typo. Neither is a letter in the file, so neither is in the tree. The editor writes them down separately, as notes saying “the cursor is here”, “the typo is here”. Such a note is a <b>mark</b>.</p>
+<p>So marks don’t cut the file into parts, and they don’t help to find a line or a word. They have nothing to do with the bookmarks from the big files either. A freshly opened file has none, or just the cursor at its start, however long the file is; each new one appears when there is something to point at. And all a mark holds is a position: the number of a letter, counted from the start of the file.</p>
+
+<figure data-fig="open-file">
+  <figcaption><span><b>One Go file, from opening to a red line.</b> Press the button five times and watch the two boxes on the right: the tree changes when the text does, the list when there is something to point at. The tree is drawn with 4 leaves; a real one has many more.</span></figcaption>
+</figure>
+
+<p>That is the whole link between the two: <b>a position</b>. The tree turns “line 700” into positions, and the list says what sits at them. Neither stores anything about the other. That keeps both simple, but it has a price, and you saw it in step 4: type a line at the top, and every mark below points at the wrong letter.</p>
+
+
+<h2 id="anchors">Positions that stick to their words</h2>
+
+<p>So after every key someone has to keep the marks on their words. The two editors do it in opposite ways.</p>
+<p><b class="c-w">Winc</b> does what step 5 did. A mark is a plain position, and after every edit Winc moves each mark that sits after the change. With one cursor that costs nothing; with thousands of underlines, Winc moves the far ones in one go by the same distance.</p>
+<p><b class="c-z">Zed</b> never rewrites marks. Instead, it changes what a position is counted from: not from the start of the file, which shifts with every key, but from the start of something that never changes, a <b>piece</b>.</p>
+<p>When Zed opens <code>shop.go</code>, it notes: “piece #1 is everything that was in the file”. That is one piece for the whole file, whether it has ten lines or a million. Type a line, and the line becomes piece #2. Now the note reads: “the start of #1, then #2, then the rest of #1”. The letters are still in the text tree; this note only says <b>where they came from</b> and in what order they go. It is much like the list Winc keeps for an edited big file. Deleting only hides letters, so piece #1 stays the same forever.</p>
+<p><b>A piece is not a leaf.</b> A leaf is a box where letters are kept. A piece says when they were typed. One piece can fill a thousand leaves, and one leaf can hold letters of three pieces.</p>
+<p>So in Zed every letter has two numbers. One is its place in the text, and it changes when you type in front. The other is its number inside its piece, and it never changes. A mark uses the second one: “piece #1, letter 6”. Zed calls it an <b>anchor</b>.</p>
+
+<figure data-fig="anchors">
+  <figcaption><span><b>One mark, two ways to keep it.</b> The same thing on a file of two words. Mark “world”, then type or delete in front of it. Under each letter are its two numbers: in the leaf, its place in the text; in the coloured strip, its number inside its piece. Watch the “w” of “world”. The leaves are tiny, up to 10 letters.</span></figcaption>
+</figure>
+
+<p>To draw the mark, Zed needs the first number again. It keeps a list of all the parts of pieces, sorted by piece number, like the index of a book. There it finds the part of #1 that holds letter 6, and adds up the letters in front of it. That is an ordinary position, the same one Winc has in its mark, and the text tree does the rest.</p>
+
+<p>Why does Zed bother, when Winc’s way works? Because two people can type into one Zed file over the network. Their edits reach each machine in a different order, and “move the mark by 4” gives different answers depending on that order. “Piece #1, letter 6” means the same thing on every machine, whatever arrives first, so both copies end up identical: a structure called a CRDT. Undo follows the same rule. Nothing is erased; each edit carries a counter that undo and redo bump, and an odd count means “undone”. The price is that deleted text stays in memory and every mark needs a short walk to be found. For one person on one machine, Winc’s plain positions are simpler and cheaper.</p>
+
+<div class="table"><table>
+<caption>Everything an editor keeps for <code>shop.go</code>, 1 000 lines.</caption>
+<tr><th></th><th>What it holds</th><th>Right after opening</th><th>What it is for</th></tr>
+<tr><td><b>Text tree</b> (both)</td><td>all the letters</td><td>the whole file, cut into leaves</td><td>show line 700, insert a letter</td></tr>
+<tr><td><b>Marks</b> (both)</td><td>one position each</td><td>none, or just the cursor</td><td>keep the cursor and red lines on their words</td></tr>
+<tr><td><b>Pieces</b> (only Zed)</td><td>which letters came from which edit</td><td>one: “the whole file”</td><td>let a mark stay the same while the text moves; undo; typing together</td></tr>
+<tr><td><b>Bookmarks</b> (only Winc)</td><td>where every 64th line or so starts</td><td>none: the file is under 16 MB</td><td>find a line when the text stayed on disk</td></tr>
+</table></div>
+
+
+<h2 id="leaf">From a mark to a leaf</h2>
+
+<p>So does a mark point at a leaf of the text tree? <b>No, neither editor does that</b>, and the reason is the trick from the tree section: an edit never changes a leaf, it makes a new one. A mark holding on to a leaf would soon be looking at yesterday’s text. So a mark stays a number, and the leaf is found again every time it is needed, by walking down from the root.</p>
+<p>The small offset does appear, as the last step of that walk. However big the file, a leaf is tiny: at most 128 bytes in Zed, about a kilobyte in Winc.</p>
+
+<figure data-fig="leaf">
+  <figcaption><span><b>From a mark to a letter.</b> The log from above, with a mark on the word ERROR. Follow the mark down to its leaf, then edit the text and follow it again.</span></figcaption>
+</figure>
+
+<p>Type at the top, and ERROR stays in the same leaf at the same letter; only the counts above it changed. Then add a line just above it: the leaf overflows and splits in two, and the word lands in another leaf at another letter. A stored “leaf 8, letter 15” would now be wrong, while the walk still finds the word.</p>
+<p>In a file that Winc left on disk the walk is the same idea with bookmarks: the nearest one before the position, then a short read.</p>
+
+
+<h2 id="state">Colour: remember one thing per line</h2>
+
+<p>Colouring is the step most likely to grow with the file, because a <code>/*</code> opened 300 lines up turns everything below into a comment. Winc stores one tiny state at the start of each line, “inside a comment or not”. After an edit it re-scans from that line and stops as soon as a line starts in the same state as before: from there on nothing can differ.</p>
+
+<figure data-fig="state">
+  <figcaption><span><b>Re-scanning until the state settles.</b> Open a comment on line 4 and see how far the re-scan runs; close it again on line 9. Switch to “each line alone” to see what goes wrong without the state.</span></figcaption>
+</figure>
+
+<p>Type a letter inside a function and the re-scan ends after one line. Open a comment and it runs until the comment closes, which is honest: all that text really did change colour. And Winc only scans the lines on screen. In a 1 GB file about 50 lines get coloured; the rest is not known until you scroll there.</p>
+<p>So colour works in a file of any size, with one honest shortcut. Jump to line 5 000 000 and nobody knows the state there, because the lines above were never scanned. Winc starts a hundred or two lines higher and assumes it is not inside a comment. Usually that is right. If a comment opened further up than that, its text will be coloured as code.</p>
+
+
+<h2 id="tree">Colour: patch the tree, don’t rebuild it</h2>
+
+<p>Zed parses the whole file into a syntax tree with tree-sitter. After an edit it marks the nodes that touch the change, re-parses around them and reuses every other subtree. The main thread gets 1 ms for this; if that is not enough, a background thread finishes while the screen keeps the old tree, shifted to match the new text.</p>
+
+<figure data-fig="syntax">
+  <figcaption><span><b>Which nodes an edit rebuilds.</b> A toy Go parser in the spirit of tree-sitter. Use the buttons or type freely; highlighted rows had to be rebuilt, the rest were reused. Hover or tap a row to see its text.</span></figcaption>
+</figure>
+
+<p>Delete a brace and the parser does not give up: it inserts a <code>MISSING }</code> node and carries on, so colours stay right while you are halfway through typing. The tree buys real features, such as “select the enclosing block”, an outline and SQL coloured inside a Go string. It also stays in memory as long as the file is open, part of those 3.5 GB.</p>
+
+
+<h2 id="glyphs">Draw each letter once</h2>
+
+<p>A font stores letters as curves, and turning curves into pixels is slow. So both editors cache letter bitmaps, and the clever part is how they forget. Keep two maps, this frame and last frame. A hit in either moves the letter into this frame’s map. At the end of a frame, last frame’s map is thrown away whole. No timestamps, no LRU list.</p>
+
+<figure data-fig="glyphs">
+  <figcaption><span><b>A two-frame glyph cache.</b> The code scrolls one line per frame. Dark letters are copied from the cache; red ones had to be rasterized from curves. Type a line to bring in new letters, or empty the cache to watch it fill.</span></figcaption>
+</figure>
+
+<p>Code uses a small alphabet, so almost every letter is a hit and the cache sizes itself to the screen: Winc’s stays at 2–4 MB. Winc then skips shaping outright for plain ASCII: in a monospace font a letter goes at column × cell width, and real shaping runs only for scripts like Arabic or for ligatures.</p>
+
+
+<h2 id="paint">The CPU beats the GPU</h2>
+
+<p>Here the two editors part ways completely. Zed turns a frame into a list of shapes, sorts it into batches, copies it to the GPU and issues draw calls. Winc has the CPU write pixels straight into the buffer the screen will show, on up to 4 cores in strips.</p>
+
+<figure data-fig="paint">
+  <figcaption><span><b>One frame, two ways.</b> Press play to draw one frame. The speed of the animation is illustrative, not measured; the measured numbers are in the table below.</span></figcaption>
+</figure>
+
+<div class="table"><table>
+<caption>Measured by Winc’s authors on their Mac: the same test app built on each toolkit (Winc’s docs/performance.md).</caption>
+<tr><th></th><th>CPU time per frame</th><th>Memory, idle</th><th>Memory, redrawing</th></tr>
+<tr><td><b class="c-w">CPU drawing</b> (Winc’s toolkit)</td><td>0.37–0.48 ms</td><td>28 MB</td><td>42 MB</td></tr>
+<tr><td><b class="c-z">GPU drawing</b> (Zed’s toolkit)</td><td>2.01–2.10 ms</td><td>52–53 MB</td><td>167 MB</td></tr>
+</table></div>
+
+<p>The GPU fills pixels far faster, but every frame pays a fixed setup: build the list, sort, upload, synchronise. An editor screen is mostly flat text that changes a little at a time, so the CPU path costs only the pixels it touches and skips the setup. Winc even avoids the final copy: it locks the compositor’s own buffer, paints into it and hands it over, rotating three of them; if none frees within 4 ms, it skips the frame rather than block.</p>
+
+
+<h2 id="work">Work that doesn’t fit in a frame</h2>
+
+<p>Some jobs do not fit in 8 ms: re-parsing a 5 000-line paste, searching a gigabyte. <span class="c-z">Zed</span> hands them to background threads reading a frozen snapshot of the rope, cheap thanks to the tree that counts. <span class="c-w">Winc</span> keeps one thread and slices the work: 3 ms right after a key, then 8 ms per frame, checking the clock every 256 lines.</p>
+
+<figure data-fig="work">
+  <figcaption><span><b>Three jobs on a timeline.</b> Pick a job. Red dashed lines are frame deadlines at 120 Hz. Bar lengths are illustrative; the 1 ms, 3 ms and 8 ms budgets are the real ones from the code.</span></figcaption>
+</figure>
+
+<p>Both keep the window responsive. Threads finish sooner but need data that cannot change under them, which is why Zed is built on snapshots and anchors. Slicing needs nothing special and uses one core. And a big paste costs Winc almost nothing to colour, because it never coloured the lines below the screen in the first place.</p>
+
+
+<h2 id="rust">Where Rust earns its keep</h2>
+
+<p>None of these ideas needs Rust; ropes and glyph caches exist in C and Go editors too. What Rust adds is a compiler that checks the dangerous parts. Zed’s tree is an <code>Arc</code> pointer to its root: a snapshot is <code>clone()</code>, one counter bump, and the compiler never lets anyone write through a shared <code>Arc</code>. An edit goes through <code>Arc::make_mut</code>, which copies a node only if someone else still holds it.</p>
+
+<div class="code">
+<div class="code-file">gpui/crates/sum_tree/src/sum_tree.rs, abridged</div>
+<div class="code-part"><p><code>clone()</code> copies the pointer and adds 1 to the reference count. The tree itself is not copied.</p>
+<pre><i class="a">#[derive(Clone)]</i>
+<i class="k">pub struct</i> <i class="y">SumTree</i>&lt;<i class="y">T</i>: <i class="y">Item</i>&gt;(<i class="y">Arc</i>&lt;<i class="y">Node</i>&lt;<i class="y">T</i>&gt;&gt;);</pre></div>
+<div class="code-part"><p>Reference count 1: a <code>&amp;mut</code> to the same node, edited in place. More than 1: the node is cloned first, and the other holders keep the original.</p>
+<pre>
+<i class="k">fn</i> <b>update_last_recursive</b>(&amp;<i class="k">mut self</i>, ...) {
+    <i class="k">match</i> <i class="y">Arc</i>::<b>make_mut</b>(&amp;<i class="k">mut self</i>.0) {
+        <i class="y">Node</i>::<i class="y">Internal</i> { .. } =&gt; ...</pre></div>
+</div>
+
+<figure data-fig="arc">
+  <figcaption><span><b>One tree node, two owners.</b> Type a letter first, then take a snapshot and type again. The last button tries what Rust forbids, and shows the compiler’s real answer.</span></figcaption>
+</figure>
+
+<p>Two more places where the type system carries the rule. Winc’s document is an enum, a rope in memory or a file on disk, and any <code>match</code> that forgets the second case fails to build. And Winc’s renderer gets a <code>&amp;mut [u32]</code> over the screen’s own memory with a lifetime that ends at unlock, so keeping it one line too long is a compile error rather than a corrupted frame. With no garbage collector, memory is freed at a known line: Zed ships dropped syntax trees to a dedicated thread so freeing them never stalls typing, and Winc reuses its buffers so drawing a frame allocates nothing.</p>
+
+
+<h2 id="whole">The whole picture</h2>
+
+<div class="table"><table>
+<caption>How to make an editor slow, and how these two avoid it.</caption>
+<tr><th>The slow way</th><th>Why it hurts</th><th>Winc</th><th>Zed</th></tr>
+<tr><td>Keep the text in one array</td><td>every key shifts the rest of the file</td><td>a rope; over 16 MB a list of pieces, the file stays on disk</td><td>a rope of 128-byte chunks</td></tr>
+<tr><td>Count lines from the top</td><td>a jump costs the whole file</td><td>counts in the tree; bookmarks every 64 lines</td><td>counts in the tree, bitmasks inside chunks</td></tr>
+<tr><td>Store cursors and marks as plain positions</td><td>every edit must fix them all</td><td>plain positions: fine with one user</td><td>anchors: “piece #1, letter 6”</td></tr>
+<tr><td>Re-colour the whole file on every key</td><td>cost grows with the file</td><td>visible lines only, a state per line</td><td>a syntax tree, patched; 1 ms, then a background thread</td></tr>
+<tr><td>Shape and rasterize every letter every frame</td><td>curves to pixels is slow</td><td>no shaping for ASCII; a two-frame cache</td><td>a two-frame line cache; a GPU atlas</td></tr>
+<tr><td>Redraw in a loop 120 times a second</td><td>burns battery doing nothing</td><td>draws only when something changed</td><td>draws only when something changed</td></tr>
+<tr><td>Do big jobs on the UI thread in one go</td><td>the window freezes</td><td>slices of 3–8 ms between frames</td><td>background threads on snapshots</td></tr>
+<tr><td>Keep the whole file in memory</td><td>memory = the file × several</td><td>over 16 MB: read once, only bookmarks stay</td><td>always kept, up to 6 GB</td></tr>
+</table></div>
+
+<p>None of these ideas is new. Piece tables are from the 1970s, gap buffers from the 1980s, ropes from the 1990s. What makes an editor fast is a discipline: at every step of the chain, ask “does this grow with the file or with the screen?” and refuse the first answer. A fast editor was possible all along.</p>
+
+</article>
+</main>
+
+<script src="lib.js"></script>
+<script src="progress.js"></script>
+<script src="figures/chain.js"></script>
+<script src="figures/gap.js"></script>
+<script src="figures/rope.js"></script>
+<script src="figures/masks.js"></script>
+<script src="figures/log-tree.js"></script>
+<script src="figures/size.js"></script>
+<script src="figures/bookmark-small.js"></script>
+<script src="figures/bookmarks.js"></script>
+<script src="figures/open-file.js"></script>
+<script src="figures/anchors.js"></script>
+<script src="figures/state.js"></script>
+<script src="figures/syntax.js"></script>
+<script src="figures/glyphs.js"></script>
+<script src="figures/paint.js"></script>
+<script src="figures/work.js"></script>
+<script src="figures/arc.js"></script>
+</body>
+</html>
