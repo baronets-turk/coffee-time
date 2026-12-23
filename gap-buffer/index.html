@@ -140,13 +140,13 @@
 <p>The two main rivals solve those problems by cutting the text up. A <b>rope</b> keeps small chunks of it in a tree. A <b>piece table</b> never touches the original text and keeps a list of what comes from where.</p>
 
 <div class="table"><table>
-<caption>A tree makes a step cheap: even in a huge file it is only a few levels deep. The piece table here keeps its pieces in a tree, as VS Code does.</caption>
+<caption>A tree makes a step cheap: even in a huge file it is only a few levels deep. The piece table here keeps its pieces in a tree, as VS Code does; Winc keeps them in a plain list.</caption>
 <tr><th></th><th>Gap buffer</th><th>Rope</th><th>Piece table</th></tr>
 <tr><td><b>Type at the cursor</b></td><td>one write</td><td>one chunk and the nodes above it</td><td>one write, a small change in the tree</td></tr>
 <tr><td><b>Jump far, then type</b></td><td>moves everything in between</td><td>one walk down the tree</td><td>one walk down the tree</td></tr>
 <tr><td><b>Copy for a background thread</b></td><td>the whole text</td><td>one pointer, if nodes are never modified</td><td>only the list of pieces</td></tr>
 <tr><td><b>Extra memory</b></td><td>the gap</td><td>the tree</td><td>grows with the number of edits</td></tr>
-<tr><td><b>Used by</b></td><td>Emacs, Microsoft Edit</td><td>Zed</td><td>VS Code</td></tr>
+<tr><td><b>Used by</b></td><td>Emacs, Microsoft Edit</td><td>Zed; Winc up to 16 MB</td><td>VS Code; Winc over 16 MB</td></tr>
 </table></div>
 
 <div class="key"><b>So which one?</b>
